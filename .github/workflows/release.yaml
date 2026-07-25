@@ -16,7 +16,7 @@ jobs:
           - {os: windows-latest, r: 'release'}
 
     steps:
-      - uses: actions/checkout@v4   # ← 注意：确认版本号，v6 可能不存在
+      - uses: actions/checkout@v6   # ← 注意：确认版本号，v6 可能不存在
 
       # ========== Rust 工具链 ==========
       - name: Install Rust (Unix)
