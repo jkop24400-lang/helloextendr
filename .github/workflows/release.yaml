@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*'
 
+# ✅ 修复 403 错误：显式授予写入权限
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ${{ matrix.config.os }}
@@ -15,10 +19,13 @@ jobs:
           - {os: macos-latest,   r: 'release'}
           - {os: windows-latest, r: 'release'}
 
-    steps:
-      - uses: actions/checkout@v6   # ← 注意：确认版本号，v6 可能不存在
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
 
-      # ========== Rust 工具链 ==========
+    steps:
+      - uses: actions/checkout@v4
+
+      # --- 安装 Rust ---
       - name: Install Rust (Unix)
         if: runner.os != 'Windows'
         uses: dtolnay/rust-toolchain@stable
@@ -29,44 +36,51 @@ jobs:
         with:
           target: x86_64-pc-windows-gnu
 
-      # ========== R 环境 ==========
+      - name: Force GNU target on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CARGO_BUILD_TARGET=x86_64-pc-windows-gnu" >> $GITHUB_ENV
+
+      # --- 安装 R ---
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.config.r }}
           use-public-rspm: true
 
-      # 使用 r-lib 官方的依赖安装 action（更可靠）
-      - uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          extra-packages: any::remotes
-          needs: build
-
-      # ========== 构建二进制包（关键修复） ==========
-      - name: Build source tarball
+      # --- 安装依赖 ---
+      - name: Install R dependencies
         run: |
-          R CMD build .
+          install.packages("remotes", repos = "https://cloud.r-project.org")
+          remotes::install_deps(dependencies = TRUE)
+        shell: Rscript {0}
+
+      # --- 构建二进制包 ---
+      - name: Build Binary (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          set -euxo pipefail
+          R CMD INSTALL --build .
+
+      - name: Build Binary (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: R CMD INSTALL --build .
+
+      # --- 🔍 关键调试步骤：列出文件 ---
+      - name: List build artifacts
         shell: bash
-
-      - name: Build binary package
         run: |
-          # 对 tarball 执行 --build，二进制文件会生成在当前目录！
-          R CMD INSTALL --build *.tar.gz
-        shell: bash
-
-      # ========== 调试：确认文件已生成 ==========
-      - name: List generated files
-        run: |
-          echo "=== Current directory ==="
+          echo "=== 检查当前目录下的所有文件 ==="
           ls -la
-          echo "=== Looking for binaries ==="
-          ls -la *.zip *.tgz 2>/dev/null || echo "WARNING: No binary files found!"
-        shell: bash
+          echo "=== 检查是否有 .zip 或 .tgz 文件 ==="
+          ls -la *.zip *.tgz 2>/dev/null || echo "⚠️ 警告：未找到 .zip 或 .tgz 文件！构建可能已失败。"
 
-      # ========== 上传到 Release ==========
-      - name: Upload Binary to Release
+      # --- 上传到 Release ---
+      - name: Upload to Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
+          # 明确指定匹配模式
           files: |
             *.zip
             *.tgz
